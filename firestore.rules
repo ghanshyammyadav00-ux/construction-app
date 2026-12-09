@@ -1,0 +1,37 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function isSuper() { return signedIn() && me().role == 'superadmin'; }
+    function isActive() { return signedIn() && me().active != false; }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (
+        request.auth.uid == uid ||
+        isSuper() ||
+        (isActive() && me().role == 'manager' && resource.data.managerId == request.auth.uid)
+      );
+      allow write: if isSuper();
+    }
+
+    match /entries/{id} {
+      allow read: if isSuper() || (isActive() && (
+        resource.data.contractorId == request.auth.uid ||
+        resource.data.managerId == request.auth.uid));
+
+      allow create: if isActive() && me().role == 'manager'
+        && request.resource.data.managerId == request.auth.uid
+        && get(/databases/$(database)/documents/users/$(request.resource.data.contractorId)).data.managerId == request.auth.uid
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && request.resource.data.type in ['in', 'out'];
+
+      allow update, delete: if isSuper() || (isActive() && resource.data.managerId == request.auth.uid);
+    }
+
+    // Baaki sab kuch band
+    match /{document=**} { allow read, write: if false; }
+  }
+}
